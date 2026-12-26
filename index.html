@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';connect-src 'self' https://api.github.com;form-action 'none';base-uri 'none'">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#12332a">
+<title>Reel Saver</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#12332a;--card:#1b4438;--line:#6f9a8a;--fg:#f6f1e3;--mut:#b9cfc4;--ac:#ffc84a;--on:#2a2005;--bad:#ffb3a1}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:44px 20px 40px}
+h1{font-size:34px;line-height:1.1;letter-spacing:-.02em;margin:0 0 28px}h2{font-size:18px;margin:36px 0 8px}
+label{display:block;font-weight:600;margin-bottom:8px}p,li{color:var(--mut)}p{margin:8px 0}ol{padding-left:22px}li{margin:6px 0}
+input{width:100%;font:inherit;padding:15px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--fg)}
+input::placeholder{color:var(--mut)}
+button,a.big{display:block;width:100%;font:inherit;font-weight:700;font-size:18px;text-align:center;text-decoration:none;padding:15px;margin-top:12px;border:0;border-radius:12px;background:var(--ac);color:var(--on);cursor:pointer}
+button:disabled{opacity:.55}button.link{background:none;color:var(--mut);font-weight:400;font-size:15px;text-decoration:underline;margin-top:32px}
+:focus-visible{outline:3px solid var(--fg);outline-offset:3px}a{color:var(--ac)}
+#msg{margin-top:20px;color:var(--fg);overflow-wrap:anywhere}#msg.bad{color:var(--bad)}
+#bar{height:6px;border-radius:3px;margin-top:20px;background:var(--card);overflow:hidden}#bar i{display:block;height:100%;width:35%;border-radius:3px;background:var(--ac);animation:s 1.5s ease-in-out infinite alternate}
+@keyframes s{to{transform:translateX(186%)}}@media(prefers-reduced-motion:reduce){#bar i{animation:none;width:100%}}
+#list a{display:block;padding:13px 0;border-bottom:1px solid var(--card)}
+</style></head><body><main><h1>Reel Saver</h1>
+<section id="setup" hidden><p>Connect the app to your GitHub once.</p>
+<ol><li><a target="_blank" rel="noopener" href="https://github.com/settings/personal-access-tokens/new?name=Reel+Saver&description=Reel+Saver+app&target_name=eriksoderberg&expires_in=365&actions=write">Create the key on GitHub</a></li>
+<li>Under <b>Repository access</b>, choose <b>Only select repositories</b> and pick <b>reel-saver</b>.</li>
+<li>Check that <b>Actions</b> says <b>Read and write</b>, then generate the key and copy it.</li></ol>
+<form id="kf"><label for="k">Paste the key here</label><input id="k" type="password" required autocomplete="off" placeholder="github_pat_…"><button>Connect</button></form>
+<p>The key is stored only on this phone.</p></section>
+<section id="app" hidden><form id="f"><label for="u">Instagram link</label>
+<input id="u" type="text" inputmode="url" required autocomplete="off" placeholder="Paste your link"><button>Get video</button></form></section>
+<div id="bar" hidden><i></i></div><div id="msg" role="status"></div><a id="dl" class="big" target="_blank" rel="noopener" hidden>Download video</a>
+<section id="recent" hidden><h2>Recent videos</h2><div id="list"></div></section>
+<button id="forget" class="link" hidden>Remove key from this phone</button></main>
+<script>
+const $=i=>document.getElementById(i),REPO='eriksoderberg/reel-saver',API='https://api.github.com/repos/'+REPO+'/actions/';
+const st={get(k,d){try{return JSON.parse(localStorage.getItem('reelsaver-'+k))??d}catch{return d}},set(k,v){try{v===null?localStorage.removeItem('reelsaver-'+k):localStorage.setItem('reelsaver-'+k,JSON.stringify(v))}catch{}}};
+const wait=s=>new Promise(r=>setTimeout(r,s*1000));let busy=false;
+class Stop extends Error{}
+async function api(path,body){
+  const r=await fetch(API+path,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+st.get('key',''),Accept:'application/vnd.github+json'},body:body&&JSON.stringify(body)});
+  if(r.status===401)throw new Stop('GitHub did not accept the key. It may be mistyped or expired. Create a new one and connect again.');
+  if(r.status===403||r.status===404)throw new Stop('The key cannot use reel-saver. Check that it covers that repository, with Actions set to Read and write.');
+  if(!r.ok)throw new Stop('GitHub answered with error '+r.status+'. Try again in a moment.');
+  const t=await r.text();return t?JSON.parse(t):null}
+function say(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':''}
+function working(on){busy=on;$('bar').hidden=!on;$('f').querySelector('button').disabled=on}
+function clean(t){const m=(t||'').match(/https?:\/\/(?:www\.|m\.)?instagram\.com\/[^\s"'<>]+/i);return m?m[0].replace(/^http:/i,'https:'):null}
+const href=v=>`https://github.com/${REPO}/actions/runs/${v.run}/artifacts/${v.art}`;
+function draw(){const has=!!st.get('key',null);$('setup').hidden=has;$('app').hidden=$('forget').hidden=!has;
+  const l=st.get('done',[]).filter(v=>Date.now()-v.at<3*864e5);st.set('done',l);$('recent').hidden=!has||!l.length;
+  $('list').replaceChildren(...l.map(v=>{const a=document.createElement('a');a.href=href(v);a.target='_blank';a.rel='noopener';a.textContent=v.name+', '+v.mb+' MB, '+new Date(v.at).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});return a}))}
+async function start(url){
+  if(busy)return;$('dl').hidden=true;working(true);say('Starting…');
+  try{const tag='app-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    await api('workflows/save-video.yml/dispatches',{ref:'main',inputs:{url,tag}});
+    const job={tag,at:Date.now()};st.set('job',job);await follow(job)
+  }catch(e){fail(e)}working(false)}
+function fail(e){if(e instanceof Stop)st.set('job',null);say(e instanceof Stop?e.message:'No connection. Open the app again and it will continue.',true)}
+async function follow(job){
+  say('Fetching the video. This usually takes about a minute.');let miss=0,lost=0;
+  for(;;){let run;
+    try{const d=await api('workflows/save-video.yml/runs?event=workflow_dispatch&per_page=20');run=d.workflow_runs.find(r=>(r.display_title||'').includes(job.tag));lost=0}
+    catch(e){if(e instanceof Stop||++lost>5)throw e}
+    if(run&&run.status==='completed'){
+      if(run.conclusion!=='success')throw new Stop('Could not get that video. Check that the link opens without logging in to Instagram, then try again.');
+      const a=(await api('runs/'+run.id+'/artifacts')).artifacts[0];if(!a)throw new Stop('The job finished without a video. Try again.');
+      const v={run:run.id,art:a.id,name:a.name,mb:Math.max(1,Math.round(a.size_in_bytes/1e6)),at:Date.now()};
+      st.set('job',null);st.set('done',[v,...st.get('done',[])].slice(0,10));draw();
+      $('dl').href=href(v);$('dl').textContent='Download video ('+v.mb+' MB)';$('dl').hidden=false;$('u').value='';say('Your video is ready.');return}
+    if(!run&&!lost&&++miss>20)throw new Stop('GitHub did not start the job. Try again.');
+    if(Date.now()-job.at>20*6e4)throw new Stop('This is taking too long. Try again.');
+    await wait(run?4:3)}}
+async function resume(){const j=st.get('job',null);if(!j||busy||!st.get('key',null))return;working(true);try{await follow(j)}catch(e){fail(e)}working(false)}
+$('f').onsubmit=e=>{e.preventDefault();const u=clean($('u').value);u?start(u):say('That is not an Instagram link.',true)};
+$('kf').onsubmit=async e=>{e.preventDefault();st.set('key',$('k').value.trim());say('Checking the key…');
+  try{await api('workflows/save-video.yml');$('k').value='';say('Connected.');draw();if($('u').value)start(clean($('u').value))}catch(x){st.set('key',null);say(x instanceof Stop?x.message:'No connection. Try again.',true)}};
+$('forget').onclick=()=>{st.set('key',null);st.set('job',null);$('dl').hidden=true;say('Key removed from this phone.');draw()};
+addEventListener('online',resume);document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()});
+draw();
+const q=new URLSearchParams(location.search),shared=clean([q.get('url'),q.get('text'),q.get('title')].join(' '));
+if(location.search)history.replaceState(null,'','./');
+if(shared){$('u').value=shared;st.get('key',null)?start(shared):say('Connect the app first, then the video will start.')}else resume();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
